@@ -147,7 +147,7 @@ class GeometryTests(unittest.TestCase):
         self.assertIn('local_dash_interpolation_review', result['flags'])
         retry = {**spec, 'max_component_span_px': 28,
                  'style': {**spec['style'], 'max_gap_px': 30}}
-        self.assertEqual(track(mask, retry)['status'], 'disconnected')
+        self.assertEqual(track(mask, retry)['status'], 'partial_unreviewed')
         recovered = track(mask, {**retry, 'retry_measured_dash_gap': True})
         self.assertEqual(recovered['dash_gap_retry']['measured_gap_px'], 35)
         self.assertEqual(recovered['samples'][0]['interpolation_bracket'], result['interpolation_bracket'])
@@ -477,7 +477,30 @@ class GeometryTests(unittest.TestCase):
 
     def test_gap_limit_stops_unconnected_trace(self):
         mask,spec=self.curve(True);spec['style']['max_gap_px']=3
-        self.assertEqual(track(mask,spec)['status'],'disconnected')
+        result = track(mask,spec)
+        self.assertEqual(result['status'],'partial_unreviewed')
+        self.assertEqual([s['selected'] for s in result['samples']],
+                         [[13,40],None,None,[87,40]])
+        self.assertIn('trace_not_confirmed_by_end_anchor',result['samples'][0]['flags'])
+        self.assertIn('recovered_from_right_anchor_review',result['samples'][-1]['flags'])
+
+    def test_explicit_anchors_preserve_both_sides_without_bridging_long_gap(self):
+        mask=np.zeros((80,220),dtype=bool)
+        mask[30,10:90]=True
+        mask[35,120:211]=True
+        spec={'roi':[1,1,218,78],'anchors':[[10,30],[210,35]],
+              'sample_x':[10,50,100,150,210]}
+        result=track(mask,spec)
+        self.assertEqual(result['status'],'partial_unreviewed')
+        self.assertEqual([s['selected'] for s in result['samples']],
+                         [[10,30],[50,30],None,[150,35],[210,35]])
+        self.assertFalse(any(90<=x<120 for x,y in result['selected_path']))
+        mask[35,210]=False
+        result=track(mask,spec)
+        self.assertEqual(result['samples'][1]['selected'],[50,30])
+        self.assertIsNone(result['samples'][-1]['selected'])
+        self.assertTrue(all('right_anchor_without_selected_ink' in s['flags']
+                            for s in result['samples']))
 
     def test_optional_dash_interpolation_keeps_ink_bracket(self):
         mask,spec=self.curve(True)
@@ -576,9 +599,10 @@ class GeometryTests(unittest.TestCase):
         review = read(self.root/'disconnected/review_job.json')
         self.assertEqual([row['anchor'] for row in review['items']],
                          [[x, 40] for x in spec['sample_x']])
-        self.assertTrue(all(row['roles']['value'] == [] for row in review['items']))
+        self.assertEqual([row['roles']['value'] for row in review['items']],
+                         [[[13,40]],[],[],[[87,40]]])
         self.assertEqual({row['complex_evidence']['trace_failed_at_x']
-                          for row in review['items']}, {18})
+                          for row in review['items'] if not row['roles']['value']}, {18})
 
     def test_shared_range_requires_two_observed_pen_bounds(self):
         def trace(name, bounds, interpolation=False):
