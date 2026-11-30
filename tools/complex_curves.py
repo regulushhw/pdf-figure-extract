@@ -227,6 +227,8 @@ def track_mask(mask,spec,component_mask=None):
                                             'measured_gap_px': measured}
                 for sample in result['samples']:
                     sample['flags'].append('measured_dash_gap_retry_review')
+    if result['status'] == 'disconnected' and spec.get('anchors'):
+        result = _track(mask, {**spec, '_retain_partial': True})
     result['horizontal_stroke_rows'] = horizontal_strokes
     if result['status'] == 'disconnected':
         flag_horizontal_strokes(result['samples'], horizontal_strokes)
@@ -237,7 +239,16 @@ def track_mask(mask,spec,component_mask=None):
                     'sample_x': [last-x for x in spec['sample_x']]}
     if not spec.get('auto_anchors'):
         reverse_spec['anchors'] = [[last-x,y] for x,y in reversed(spec['anchors'])]
-    reverse = _track(mask[:, ::-1], reverse_spec)
+    reverse_spec['_retain_partial'] = True
+    try:
+        reverse = _track(mask[:, ::-1], reverse_spec)
+    except ValueError as exc:
+        if str(exc) != 'first anchor lacks selected ink':
+            raise
+        for sample in result['samples']:
+            sample['flags'].append('right_anchor_without_selected_ink')
+        flag_horizontal_strokes(result['samples'], horizontal_strokes)
+        return result
     by_x = {last-s['x']:s for s in reverse['samples'] if s['selected'] is not None}
     path = dict(result['selected_path'])
     for sample in result['samples']:
@@ -368,7 +379,7 @@ def _track(mask,spec):
             if counts.get(key,0)>=2:continue
             counts[key]=counts.get(key,0)+1;states.append(s)
             if len(states)>=beam:break
-    if failed_at is not None and not auto:
+    if failed_at is not None and not auto and not spec.get('_retain_partial'):
         return {'status':'disconnected','failed_at':failed_at,'samples':[
             {'x':x,'selected':None,'candidates':[],'flags':['no_end_anchor_connected_path']} for x in samples]}
     best=states[0][0]
@@ -535,6 +546,8 @@ def run(path,out):
             card = item(f'{spec["id"]}-{sample["x"]}',spec['panel'],
                 {**spec['identity'],'source_pixel_x':sample['x']},spec['roi'],{'value':options},flags,evidence)
             card['anchor'][0] = sample['x']
+            if sample['selected'] is not None:
+                card['anchor'][1] = sample['selected'][1]
             if 'trace_failed_at_x' in evidence and spec.get('anchors'):
                 # Center the review crop near the anchor corridor without proposing a value.
                 anchor_x, anchor_y = zip(*spec['anchors'])
