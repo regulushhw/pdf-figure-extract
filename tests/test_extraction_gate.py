@@ -347,6 +347,26 @@ class ExtractionGateTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'duplicate fitted tick values'):
                     axis_fit(axis)
 
+    def test_zero_stroke_must_agree_with_calibrated_axis(self):
+        x = {'kind': 'linear', 'unit': 'day', 'ticks': [[0, 0], [20, 20]],
+             'check_ticks': [[10, 10]]}
+        y = {'kind': 'linear', 'unit': '%', 'ticks': [[1411, -20], [1543, -60]],
+             'check_ticks': [[1477, -40]]}
+        card = {'axes': {'x': x, 'y': y}}
+        job = {'gate_axes': {'x': x}, 'panels': {'p': {'axis': y, 'zero_y': 1345}}}
+        check_job(card, job, 'bitmap_bar_ranges')
+        job['panels']['p']['zero_y'] = 1340
+        with self.assertRaisesRegex(ValueError, 'calibrated zero'):
+            check_job(card, job, 'bitmap_bar_ranges')
+        job['panels']['p']['zero_y'] = 1345
+        job['bars'] = [{'zero_y': 1340}]
+        with self.assertRaisesRegex(ValueError, 'calibrated zero'):
+            check_job(card, job, 'bitmap_bar_ranges')
+        job.pop('bars')
+        y.update(kind='log10', ticks=[[0, 1], [20, 100]], check_ticks=[[10, 10]])
+        with self.assertRaisesRegex(ValueError, 'linear axis'):
+            check_job(card, job, 'bitmap_bar_ranges')
+
     def test_configuration_shortened_axis_and_missing_series_fail_before_read(self):
         self.scope['cards'] = {'p': {'source': 'Fig6', 'series': ['observed', 'simulated']}}
         for name, series in [('Fig6-1', 'observed'), ('Fig6-2', 'simulated')]:

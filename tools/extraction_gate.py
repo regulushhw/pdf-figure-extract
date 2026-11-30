@@ -355,7 +355,22 @@ def check_job(card, job, method, bind=False):
         if not checks or any(c[0] == f[0] or c[1] == f[1] for c in checks for f in spec['ticks']):
             raise ValueError(f'{axis}: independent check ticks required')
         tolerance = 2 / factor
-        axis_fit({**spec, 'coordinate': axis, 'max_residual_px': tolerance})
+        calibration = axis_fit({**spec, 'coordinate': axis, 'max_residual_px': tolerance})
+        if axis == 'y':
+            # A confirmed-looking stroke is not necessarily the numerical zero.
+            # Check panel defaults and per-item overrides in reader coordinates.
+            zero_positions = [panel['zero_y'] for panel in job.get('panels', {}).values()
+                              if 'zero_y' in panel]
+            zero_positions += [item['zero_y'] for group in ('bars', 'capped_ranges')
+                               for item in job.get(group, []) if 'zero_y' in item]
+            for zero in zero_positions:
+                if (type(zero) not in (int, float) or not math.isfinite(zero)
+                        or spec['kind'] != 'linear'):
+                    raise ValueError('zero_y requires a finite position on a linear axis')
+                expected = -calibration['intercept'] / calibration['slope']
+                error = abs(zero - expected)
+                if error > tolerance and not math.isclose(error, tolerance, rel_tol=0, abs_tol=1e-9):
+                    raise ValueError('zero_y differs from calibrated zero by more than 2 native pixels')
         if bind and method not in ('unplotter_csv', 'chartdetective_csv', 'webplotdigitizer_csv'):
             existing = actual.get('check_ticks', [])
             actual['check_ticks'] = checks + [tick for tick in existing if tick not in checks]
